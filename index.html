@@ -535,6 +535,17 @@ tr.swd td{background:#FBFCFE;padding:14px 16px}
 .ins-present .pctl:hover{opacity:1}
 .ins-present .pctl button{background:rgba(255,255,255,.12);color:#fff;border:1px solid rgba(255,255,255,.25);border-radius:7px;padding:6px 10px;font:600 12px var(--sans);cursor:pointer}
 .sc-res{font-weight:700}.sc-res.ok{color:var(--pos)}.sc-res.bad{color:var(--neg)}.sc-res.wait{color:var(--muted);font-weight:500}
+.ins-slide .blurx{filter:blur(9px);color:#C9D5EA!important;user-select:none}
+.stamp.hid,.chip.hid{color:#A9BAD6}.chip.hid{background:rgba(169,186,214,.14)}
+.peek{filter:blur(5px);transition:filter .15s;cursor:help}.peek:hover{filter:none}
+.sc-act{display:flex;gap:4px;justify-content:flex-end}
+tr.sc-off td{opacity:.45}
+.iolist{max-height:360px;overflow-y:auto;border:1px solid var(--line);border-radius:10px;margin:10px 0}
+.iolist label{display:flex;gap:10px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line);font-size:13px;cursor:pointer}
+.iolist label:last-child{border-bottom:0}
+.iolist label b{font-family:var(--mono);min-width:64px}
+.iolist label .st{margin-left:auto;font-size:11.5px}
+.vchip.hid{background:#EEF1F6;color:var(--muted)}
 .vchip{display:inline-block;border-radius:999px;padding:2px 9px;font-size:11px;font-weight:700;letter-spacing:.4px}
 .vchip.repair{background:var(--pos-bg);color:var(--pos)}.vchip.watch{background:var(--warn-bg);color:#8A6A00}.vchip.condemned{background:var(--neg-bg);color:var(--neg)}
 </style>
@@ -653,7 +664,7 @@ const Store = {
     }
     $('#mode').innerHTML = this.mode === 'cloud' ? 'Updated every Sunday<br><b>Market intelligence</b> · not investment advice' : 'Storage: <b>this browser only</b>';
   },
-  _local(){ const o = {config:{people:S.people}, portfolio:S.portfolio}; for (const b of ['entries','trades','reports','decisions','markets','pf']) Object.assign(o, S[b]); try{ localStorage.setItem('wit-v2', JSON.stringify(o)); }catch(e){} },
+  _local(){ const o = {config:{people:S.people}, portfolio:S.portfolio}; for (const b of ['entries','trades','reports','decisions','markets','pf','inspections']) Object.assign(o, S[b]); try{ localStorage.setItem('wit-v2', JSON.stringify(o)); }catch(e){} },
   async put(id, data){
     if (this.mode === 'cloud') { try { await this.col.doc(id).set(data); } catch(e){ writeErr(e); throw e; } }
     else { applyOne(id, data); this._local(); render(); }
@@ -2079,7 +2090,7 @@ const INS_STEPS = [
   {k:'verdict',   n:'06', t:'Verdict',            tm:'8:45–10:15'},
   {k:'next',      n:'07', t:'Next step',          tm:'10:15–10:45'}];
 const INS_PARTS = [['foundation','Foundation'],['walls','Load-bearing walls'],['cracks','Cracks'],['price','Repair cost'],['management','Management']];
-let insSel = null, insIdx = 0, insCharts = [], insNotes = true, insPresentOn = false;
+let insSel = null, insIdx = 0, insCharts = [], insNotes = true, insPresentOn = false, insShowRemoved = false;
 const insCall = v => /repair/i.test(v||'') ? 'repair' : /condemn/i.test(v||'') ? 'condemned' : 'watch';
 const insCallLabel = v => ({repair:'Repair', watch:'Watch', condemned:'Condemned'})[insCall(v)];
 const insSym = I => ({USD:'$', EUR:'€', GBP:'£', CHF:'CHF ', CAD:'C$', JPY:'¥'})[(I && I.currency) || 'USD'] ?? '';
@@ -2101,16 +2112,17 @@ function insOutcome(call, rel){
   if (c === 'condemned') return rel < 0;
   return Math.abs(rel) <= 10;   // Watch: right if the stock neither ran away nor collapsed vs the S&P 500 (±10 pp)
 }
-function insRows(){
+function insRows(withHidden){
   const rows = [];
   for (const I of insList()) {
-    const calls = [...(I.history||[]).map(h => ({...h, past:true})), {asOf:I.asOf, price:I.price, spx:I.spx, call:(I.verdict||{}).call, score:(I.verdict||{}).score, check:I.check, past:false}];
+    const calls = [...(I.history||[]).map((h,i) => ({...h, past:true, hIdx:i})), {asOf:I.asOf, price:I.price, spx:I.spx, call:(I.verdict||{}).call, score:(I.verdict||{}).score, check:I.check, scoreHidden:I.scoreHidden, verdictBlur:I.verdictBlur, past:false, hIdx:null}];
     for (const c of calls) {
       if (!c.asOf) continue;
       const ck = c.check || null, ret = ck && isNum(ck.price) && isNum(c.price) ? (ck.price / c.price - 1) * 100 : null;
       const bench = ck && isNum(ck.spx) && isNum(c.spx) ? (ck.spx / c.spx - 1) * 100 : null;
       const rel = isNum(ret) && isNum(bench) ? ret - bench : null, ok = insOutcome(c.call, rel), due = insCheckDate(c);
-      rows.push({t:I.t, name:I.name||'', id:I.id, I, ...c, ret, bench, rel, ok, due, isDue: !ck && due && due <= todayS()});
+      const r = {t:I.t, name:I.name||'', id:I.id, I, ...c, ret, bench, rel, ok, due, isDue: !ck && due && due <= todayS(), hidden: !!c.scoreHidden, blur: !!c.verdictBlur};
+      if (withHidden || !r.hidden) rows.push(r);
     }
   }
   return rows.sort((a,b) => b.asOf.localeCompare(a.asOf) || a.t.localeCompare(b.t));
@@ -2119,7 +2131,7 @@ function insResultText(r){
   if (r.ok === true) return 'Right'; if (r.ok === false) return 'Wrong';
   return r.isDue ? 'Check due' : r.due ? 'Pending · ' + dShort(r.due) : 'Pending';
 }
-function insStats(rows){ const done = rows.filter(r => r.ok !== null); const right = done.filter(r => r.ok).length;
+function insStats(rows){ rows = rows.filter(r => !r.hidden); const done = rows.filter(r => r.ok !== null && !r.blur); const right = done.filter(r => r.ok).length;
   return { calls: rows.length, checked: done.length, right, rate: done.length ? right / done.length * 100 : null }; }
 
 /* ---- slide building blocks ---- */
@@ -2181,7 +2193,13 @@ function insSlides(I){
       return `<div class="tile ins-case" style="border-top:5px solid ${caseCol(c.name)}">${isNum(c.prob) ? `<span class="pr">${Math.round(c.prob)}%</span>` : ''}<div class="cn" style="color:${caseCol(c.name)}">${esc(c.name||'')} case</div><div class="val">${insPx(I, c.value)}</div><div class="ud ${isNum(ud) ? (ud >= 0 ? 'pos' : 'neg') : ''}">${insPct(ud, 0)}</div><div class="as">${esc(c.assumption||'')}</div></div>`; }).join('')}</div>
     <div class="scale"><div class="line"></div>${cases.filter(c => isNum(c.value)).map(c => `<div class="mk" style="left:${pos(c.value)}%"><i></i>${esc(c.name||'')}</div>`).join('')}${isNum(I.price) ? `<div class="mk now" style="left:${pos(I.price)}%">Today ${insPx(I, I.price)}<i></i></div>` : ''}</div>`, 'ins-r');
   const parts = V.parts || {};
-  const S6 = insFrame(I, 5, `<div class="kick">Verdict</div>
+  const S6 = I.verdictBlur ? insFrame(I, 5, `<div class="kick">Verdict</div>
+    <div style="display:grid;grid-template-columns:520px 1fr;gap:40px;align-items:start;margin-top:6px">
+      <div><div style="height:200px;display:flex;align-items:center;padding:24px 0 0 14px"><span class="stamp big hid"><span class="blurx">VERDICT</span></span></div>
+        <div class="ins-score"><span class="blurx">?.?</span><small> / 5</small></div>${insDomes(0)}
+        <div class="note" style="margin-top:10px">The verdict is revealed in the video.</div></div>
+      <div><div class="ins-cbox" style="padding:18px 22px">${INS_PARTS.map(([k,l]) => `<div class="part"><span>${l}</span><span class="ins-bar"><b style="width:0"></b></span><span class="pv blurx">?</span></div>`).join('')}</div>
+        <div class="mind"><div class="l">What would change my mind</div><p class="blurx">Revealed at the end of the video.</p></div></div></div>`, 'ins-v') : insFrame(I, 5, `<div class="kick">Verdict</div>
     <div style="display:grid;grid-template-columns:520px 1fr;gap:40px;align-items:start;margin-top:6px">
       <div><div style="height:200px;display:flex;align-items:center;padding:24px 0 0 14px"><span class="stamp big ${call}">${esc(insCallLabel(V.call))}</span></div>
         <div class="ins-score">${isNum(sc) ? fmtN(sc, sc % 1 ? 1 : 0) : '–'}<small> / 5</small></div>${insDomes(sc)}
@@ -2197,8 +2215,13 @@ function insSlides(I){
 }
 function insScoreTable(rows, hl, slide){
   const res = r => `<span class="sc-res ${r.ok === true ? 'ok' : r.ok === false ? 'bad' : 'wait'}">${esc(insResultText(r))}</span>`;
-  if (slide) return `<table class="ins-tbl"><thead><tr><th>Date</th><th>Stock</th><th>Verdict</th><th class="num">Score</th><th class="num">Price then</th><th class="num">vs S&amp;P 500</th><th>Result</th></tr></thead><tbody>${rows.map(r => `<tr class="${hl && r.t === hl ? 'hl' : ''}"><td class="m">${esc(dShort(r.asOf))} ${r.asOf.slice(0,4)}</td><td><b class="m" style="color:#E6C67D">${esc(r.t)}</b> ${esc(r.name)}</td><td><span class="chip ${insCall(r.call)}">${esc(insCallLabel(r.call))}</span></td><td class="m" style="text-align:right">${isNum(r.score) ? fmtN(r.score,1) : '–'}/5</td><td class="m" style="text-align:right">${insPx(r.I, r.price)}</td><td class="m" style="text-align:right">${isNum(r.rel) ? insPct(r.rel) : '–'}</td><td>${res(r)}</td></tr>`).join('')}</tbody></table>`;
-  return `<table><thead><tr><th>#</th><th>Date</th><th>Ticker</th><th>Company</th><th>Verdict</th><th class="num">Score</th><th class="num">Price at call</th><th>90-day check</th><th class="num">Return</th><th class="num">S&amp;P 500</th><th class="num">vs S&amp;P</th><th>Result</th></tr></thead><tbody>${rows.map((r,i) => `<tr><td class="muted">${rows.length - i}</td><td>${esc(dFull(r.asOf))}</td><td>${tvA(r.I.tv || r.t, r.t)}</td><td>${esc(r.name)}${r.past ? ' <span class="xs muted">(earlier call)</span>' : ''}</td><td><span class="vchip ${insCall(r.call)}">${esc(insCallLabel(r.call))}</span></td><td class="num mono">${isNum(r.score) ? fmtN(r.score,1) : '–'} / 5</td><td class="num mono">${insPx(r.I, r.price)}</td><td class="small">${esc(dFull(r.check && r.check.date || r.due || ''))}${r.isDue && !r.past ? ` <button class="btn ghost sm" data-inschk="${esc(r.t)}">Run check</button>` : ''}</td><td class="num mono ${clsP(r.ret)}">${insPct(r.ret)}</td><td class="num mono ${clsP(r.bench)}">${insPct(r.bench)}</td><td class="num mono ${clsP(r.rel)}">${isNum(r.rel) ? insPct(r.rel) + ' pp' : '–'}</td><td>${res(r)}</td></tr>`).join('')}</tbody></table>`;
+  if (slide) return `<table class="ins-tbl"><thead><tr><th>Date</th><th>Stock</th><th>Verdict</th><th class="num">Score</th><th class="num">Price then</th><th class="num">vs S&amp;P 500</th><th>Result</th></tr></thead><tbody>${rows.map(r => {
+      // a blurred call never puts its real verdict, score or outcome into the slide (so screenshots and PNGs can't leak it)
+      const B = r.blur, bx = t => `<span class="blurx">${t}</span>`;
+      return `<tr class="${hl && r.t === hl ? 'hl' : ''}"><td class="m">${esc(dShort(r.asOf))} ${r.asOf.slice(0,4)}</td><td><b class="m" style="color:#E6C67D">${esc(r.t)}</b> ${esc(r.name)}</td><td>${B ? `<span class="chip hid">${bx('Hidden')}</span>` : `<span class="chip ${insCall(r.call)}">${esc(insCallLabel(r.call))}</span>`}</td><td class="m" style="text-align:right">${B ? bx('?.?') : isNum(r.score) ? fmtN(r.score,1) : '–'}/5</td><td class="m" style="text-align:right">${insPx(r.I, r.price)}</td><td class="m" style="text-align:right">${B ? bx('+0.0%') : isNum(r.rel) ? insPct(r.rel) : '–'}</td><td>${B ? `<span class="sc-res wait">${bx('Pending')}</span>` : res(r)}</td></tr>`; }).join('')}</tbody></table>`;
+  const pk = (r, h) => r.blur ? `<span class="peek" title="Blurred for the public – hover to peek">${h}</span>` : h;
+  const act = r => Store.readOnly ? '' : `<div class="sc-act"><button class="btn ghost sm" data-insblur="${esc(r.id)}" data-h="${r.hIdx ?? ''}" title="${r.blur ? 'Show the verdict and score in slides and exports' : 'Blur the verdict and score in slides and exports'}">${r.blur ? 'Unblur' : 'Blur'}</button><button class="btn ghost sm" data-inshide="${esc(r.id)}" data-h="${r.hIdx ?? ''}" title="${r.hidden ? 'Put this call back on the public scorecard' : 'Remove this call from the public scorecard (the inspection itself stays)'}">${r.hidden ? 'Restore' : 'Remove'}</button></div>`;
+  return `<table><thead><tr><th>#</th><th>Date</th><th>Ticker</th><th>Company</th><th>Verdict</th><th class="num">Score</th><th class="num">Price at call</th><th>90-day check</th><th class="num">Return</th><th class="num">S&amp;P 500</th><th class="num">vs S&amp;P</th><th>Result</th><th></th></tr></thead><tbody>${rows.map((r,i) => `<tr class="${r.hidden ? 'sc-off' : ''}"><td class="muted">${rows.length - i}</td><td>${esc(dFull(r.asOf))}</td><td>${tvA(r.I.tv || r.t, r.t)}</td><td>${esc(r.name)}${r.past ? ' <span class="xs muted">(earlier call)</span>' : ''}${r.hidden ? ' <span class="xs muted">· removed from the public scorecard</span>' : ''}</td><td>${pk(r, `<span class="vchip ${insCall(r.call)}">${esc(insCallLabel(r.call))}</span>`)}${r.blur ? ' <span class="vchip hid">blurred</span>' : ''}</td><td class="num mono">${pk(r, `${isNum(r.score) ? fmtN(r.score,1) : '–'} / 5`)}</td><td class="num mono">${insPx(r.I, r.price)}</td><td class="small">${esc(dFull(r.check && r.check.date || r.due || ''))}${r.isDue && !r.past ? ` <button class="btn ghost sm" data-inschk="${esc(r.t)}">Run check</button>` : ''}</td><td class="num mono ${clsP(r.ret)}">${insPct(r.ret)}</td><td class="num mono ${clsP(r.bench)}">${insPct(r.bench)}</td><td class="num mono ${clsP(r.rel)}">${pk(r, isNum(r.rel) ? insPct(r.rel) + ' pp' : '–')}</td><td>${pk(r, res(r))}</td><td>${act(r)}</td></tr>`).join('')}</tbody></table>`;
 }
 function insScoreSlide(rows){
   const st = insStats(rows);
@@ -2251,7 +2274,7 @@ function insShow(stage, html, I, idx, anim){
 
 /* ---- the view ---- */
 function viewInspect(){
-  const list = insList(), rows = insRows(), st = insStats(rows);
+  const list = insList(), rows = insRows(), allRows = insRows(true), nRemoved = allRows.length - rows.length, st = insStats(rows), tblRows = insShowRemoved ? allRows : rows;
   if (!insSel || !S.inspections[insSel]) { insSel = list[0] && list[0].id; insIdx = 0; }
   const I = insSel ? {...S.inspections[insSel], id: insSel} : null;
   const pend = Object.entries((S.upd||{}).inspect || {}).filter(([t, at]) => (Date.now() - new Date(at).getTime()) < 3*3600e3 && !((S.inspections['in_'+t]||{}).updatedAt >= at));
@@ -2264,10 +2287,11 @@ function viewInspect(){
     <button class="btn" id="insGo" ${Store.readOnly?'disabled':''}>Inspect</button></div>
     <div class="small muted" id="insMsg" style="margin-top:6px">${pend.length ? 'In progress: ' + pend.map(([t]) => esc(t)).join(', ') : ''}</div></div>
   <div class="grid ins">
-    <div class="card flush"><div class="card-h"><h3>Inspections</h3><span class="spacer"></span><span class="xs muted">newest first</span></div>${list.length ? `<div class="anlist">${list.map(a => `<button class="${a.id===insSel?'on':''}" data-ins="${esc(a.id)}"><b>${esc(a.t)}</b><span>${esc(a.name||'')}</span><em><span class="vchip ${insCall((a.verdict||{}).call)}">${esc(insCallLabel((a.verdict||{}).call))} ${isNum((a.verdict||{}).score) ? fmtN(a.verdict.score,1) : '–'}/5</span></em><small>${esc(dFull(a.asOf||''))}</small></button>`).join('')}</div>` : '<div class="empty small">No inspections yet – enter a ticker above.</div>'}</div>
+    <div class="card flush"><div class="card-h"><h3>Inspections</h3><span class="spacer"></span><button class="btn ghost sm" id="insExp" ${list.length ? '' : 'disabled'} title="Download one, several or all inspections as a JSON file">Export</button><button class="btn ghost sm" id="insImp" ${Store.readOnly ? 'disabled' : ''} title="Load inspections from an exported JSON file">Import</button></div>${list.length ? `<div class="anlist">${list.map(a => `<button class="${a.id===insSel?'on':''}" data-ins="${esc(a.id)}"><b>${esc(a.t)}</b><span>${esc(a.name||'')}</span><em><span class="vchip ${insCall((a.verdict||{}).call)}">${esc(insCallLabel((a.verdict||{}).call))} ${isNum((a.verdict||{}).score) ? fmtN(a.verdict.score,1) : '–'}/5</span>${a.verdictBlur ? ' <span class="vchip hid">blurred</span>' : ''}${a.scoreHidden ? ' <span class="vchip hid">off scorecard</span>' : ''}</em><small>${esc(dFull(a.asOf||''))}</small></button>`).join('')}</div>` : '<div class="empty small">No inspections yet – enter a ticker above.</div>'}</div>
     <div class="card">${I ? `
       <div class="row" style="margin-bottom:10px"><div><h3 style="margin:0">${tvA(I.tv||I.t, I.t)} ${esc(I.name||'')}</h3><div class="small muted">Price ${insPx(I, I.price)} · data as of ${esc(dFull(I.asOf||''))} · verdict check due ${esc(dFull(insCheckDate(I)||''))}</div></div><span class="spacer"></span>
         <button class="btn gold" id="insPlay" style="background:var(--gold);border-color:var(--gold);color:var(--side)">▶ Present</button>
+        <button class="btn ghost sm" id="insBlur" ${Store.readOnly ? 'disabled' : ''} title="Blurred: the verdict slide, the scorecard and all exports hide this verdict and score – for teasers before the reveal">${I.verdictBlur ? 'Verdict: blurred' : 'Verdict: visible'}</button>
         <button class="btn ghost sm" id="insPng" title="Download this slide as a PNG image">⬇ Slide PNG</button>
         <button class="btn ghost sm" id="insZip" title="All slides as PNG images in one ZIP – e.g. for a carousel post">⬇ All slides</button>
         <button class="btn ghost sm" id="insRe" ${Store.readOnly || pend.some(([t]) => t === I.t) ? 'disabled' : ''} title="Research again with current data; the current call is kept in the scorecard">⟳ Re-inspect</button>
@@ -2279,13 +2303,19 @@ function viewInspect(){
     : '<div class="empty">Pick or request an inspection.</div>'}</div>
   </div>
   <div class="card flush" style="margin-top:16px"><div class="card-h"><h3>Public scorecard</h3><span class="small muted">${st.calls} call${st.calls===1?'':'s'} · ${st.checked} checked${isNum(st.rate) ? ` · <b>${Math.round(st.rate)}% right</b>` : ''}</span><span class="spacer"></span>
+    ${nRemoved ? `<label class="small muted" style="margin-right:6px"><input type="checkbox" id="scRem" ${insShowRemoved ? 'checked' : ''}> Show removed (${nRemoved})</label>` : ''}
     <button class="btn ghost sm" id="scShow" ${rows.length ? '' : 'disabled'}>▶ Present scorecard</button><button class="btn ghost sm" id="scMd" ${rows.length ? '' : 'disabled'}>Copy as table</button><button class="btn ghost sm" id="scCsv" ${rows.length ? '' : 'disabled'}>⬇ CSV</button></div>
-    ${rows.length ? `<div class="tablewrap">${insScoreTable(rows)}</div>` : '<div class="empty small">The scorecard fills up with every inspection.</div>'}
-    <div class="help" style="padding:10px 18px 14px">Every verdict is checked 90 days later against the S&amp;P 500: <b>Repair</b> is right if the stock beat the index, <b>Condemned</b> is right if it trailed it, <b>Watch</b> is right if it stayed within ±10 pp. Earlier calls stay in the table when a stock is re-inspected – the wrong ones too.</div></div>`;
+    ${tblRows.length ? `<div class="tablewrap">${insScoreTable(tblRows)}</div>` : '<div class="empty small">The scorecard fills up with every inspection.</div>'}
+    <div class="help" style="padding:10px 18px 14px">Every verdict is checked 90 days later against the S&amp;P 500: <b>Repair</b> is right if the stock beat the index, <b>Condemned</b> is right if it trailed it, <b>Watch</b> is right if it stayed within ±10 pp. Earlier calls stay in the table when a stock is re-inspected – the wrong ones too. <b>Remove</b> takes a call off the public scorecard (slides, copy and CSV) without deleting the inspection; <b>Blur</b> hides its verdict, score and result in everything you show or export, until you unblur it.</div></div>`;
   $('#insGo').onclick = () => requestInspection($('#insT').value, $('#insOwn').value);
   $('#insT').onkeydown = e => { if (e.key === 'Enter') requestInspection($('#insT').value, $('#insOwn').value); };
   $$('[data-ins]').forEach(b => b.onclick = () => { insSel = b.dataset.ins; insIdx = 0; render(); });
   $$('[data-inschk]').forEach(b => b.onclick = () => requestInsCheck(b.dataset.inschk, b));
+  $$('[data-insblur]').forEach(b => b.onclick = () => insToggle(b.dataset.insblur, b.dataset.h, 'verdictBlur', b));
+  $$('[data-inshide]').forEach(b => b.onclick = () => insToggle(b.dataset.inshide, b.dataset.h, 'scoreHidden', b));
+  if ($('#scRem')) $('#scRem').onchange = e => { insShowRemoved = e.target.checked; const y = window.scrollY; render(); window.scrollTo(0, y); };
+  if ($('#insExp')) $('#insExp').onclick = () => insExportDialog();
+  if ($('#insImp')) $('#insImp').onclick = () => insImportDialog();
   if ($('#scMd')) { $('#scMd').onclick = () => copy(insMarkdown(rows), 'Scorecard copied as a table'); $('#scCsv').onclick = () => saveFile('wealth-dome-inspection-scorecard.csv', new Blob([insCsv(rows)], {type:'text/csv'}), insCsv(rows)); $('#scShow').onclick = () => insPresent(null, rows); }
   if (!I) return;
   const slides = [...insSlides(I), insScoreSlide(rows)], stage = $('#insStage');
@@ -2299,6 +2329,7 @@ function viewInspect(){
   $('#insZip').onclick = () => insExport(I, rows, slides.map((_,j) => j));
   $('#insRe').onclick = () => requestInspection(I.t, typeof I.owned === 'boolean' ? (I.owned ? 'yes' : 'no') : 'auto', true);
   $('#insDel').onclick = () => deleteInspection(insSel);
+  $('#insBlur').onclick = () => insToggle(insSel, '', 'verdictBlur', $('#insBlur'));
 }
 function insRenderNotes(I){
   const el = $('#insNotes'); if (!el) return;
@@ -2357,7 +2388,7 @@ async function insExport(I, rows, idxs){
 }
 
 /* ---- scorecard export ---- */
-function insTableData(rows){ return rows.map((r,i) => [rows.length - i, r.asOf, r.t, r.name, insCallLabel(r.call), isNum(r.score) ? r.score + '/5' : '', isNum(r.price) ? r.price : '', r.check && r.check.date || r.due || '', isNum(r.ret) ? r.ret.toFixed(1) + '%' : '', isNum(r.bench) ? r.bench.toFixed(1) + '%' : '', isNum(r.rel) ? r.rel.toFixed(1) + ' pp' : '', insResultText(r)]); }
+function insTableData(rows){ rows = rows.filter(r => !r.hidden); return rows.map((r,i) => { const H = r.blur; return [rows.length - i, r.asOf, r.t, r.name, H ? 'Hidden' : insCallLabel(r.call), H ? 'Hidden' : isNum(r.score) ? r.score + '/5' : '', isNum(r.price) ? r.price : '', r.check && r.check.date || r.due || '', isNum(r.ret) ? r.ret.toFixed(1) + '%' : '', isNum(r.bench) ? r.bench.toFixed(1) + '%' : '', H ? 'Hidden' : isNum(r.rel) ? r.rel.toFixed(1) + ' pp' : '', H ? 'Hidden' : insResultText(r)]; }); }
 const INS_HEAD = ['#','Date','Ticker','Company','Verdict','Score','Price at call','90-day check','Return','S&P 500','vs S&P','Result'];
 function insMarkdown(rows){ const d = insTableData(rows); return ['| ' + INS_HEAD.join(' | ') + ' |', '|' + INS_HEAD.map(() => '---').join('|') + '|', ...d.map(r => '| ' + r.map(x => String(x).replace(/\|/g,'/')).join(' | ') + ' |')].join('\n'); }
 function insCsv(rows){ const q = v => /[",\n]/.test(String(v)) ? '"' + String(v).replace(/"/g,'""') + '"' : String(v); return [INS_HEAD, ...insTableData(rows)].map(r => r.map(q).join(',')).join('\n'); }
@@ -2369,7 +2400,7 @@ function insRequestText(t, own, again, prev){
   return `STOCK INSPECTION requested from the app (${now}). SCOPE: INSPECT ${t}. This is a separate job: skip the weekly report, the market table, the portfolio snapshot, the swing scan and the Dome stock analysis. These instructions are complete – follow them instead of Steps 1–6.
 GOAL: research ${t} for a 9–12 minute social-media video in the "stock inspection" format (a fallen stock inspected like a damaged building) and store the deck data in tracker/${id}. Write in ENGLISH for a public audience. ${ownTxt}
 RESEARCH (15–25 searches, WebSearch/WebFetch, current data only; never invent a number – anything not found is null): latest close and the S&P 500 close on the same day; the 52-week and all-time high with dates, how far it fell and what caused it; latest balance sheet (cash + short-term investments, total debt, net debt/EBITDA, the debt maturity schedule by year from the latest 10-K/10-Q notes); the last 5 fiscal years of revenue, gross margin, operating margin and free cash flow (use TTM as the last column if it is more recent); the two risks that could really sink it; what today's price implies (a simple reverse DCF or an exit-multiple check: what growth and margins are priced in); a good, normal and bad case for the value per share in ~3 years discounted back to today; management and capital allocation (insider ownership, buybacks, dilution, guidance record).
-WRITE tracker/${id} with the artifact database tools (ArtifactData, or db_get/db_write; url ${APP_URL}, collection "tracker").${prev ? ` The document EXISTS: read it first and overwrite it with ifVersion = the version you read. Before overwriting, append its current call to "history" as {"asOf","price","spx","call":verdict.call,"score":verdict.score,"check"} (keep all existing history entries) – old calls must never be lost, the wrong ones included.` : ' If it already exists, read it first, keep its call in "history" (see the schema) and overwrite with ifVersion.'}${again ? ' This is a RE-INSPECTION: research everything again with current data.' : ''}
+WRITE tracker/${id} with the artifact database tools (ArtifactData, or db_get/db_write; url ${APP_URL}, collection "tracker").${prev ? ` The document EXISTS: read it first and overwrite it with ifVersion = the version you read. Before overwriting, append its current call to "history" as {"asOf","price","spx","call":verdict.call,"score":verdict.score,"check","scoreHidden","verdictBlur"} (copy scoreHidden and verdictBlur only if present; keep all existing history entries exactly as they are) – old calls must never be lost, the wrong ones included. The new call starts without scoreHidden/verdictBlur.` : ' If it already exists, read it first, keep its call in "history" (see the schema) and overwrite with ifVersion.'}${again ? ' This is a RE-INSPECTION: research everything again with current data.' : ''}
 SCHEMA (numbers are JSON numbers; money in the stock's currency; balance-sheet and income figures in billions, unit "B" – use "M" for small companies):
 {"t":"${t}","name","tv":"EXCHANGE:TICKER","exchange","sector","currency":"USD","asOf":"YYYY-MM-DD of the price","updatedAt":"ISO timestamp of the write","price":<close>,"spx":<S&P 500 close on asOf>,"owned":true|false,
  "collapse":{"high":<peak price>,"highDate":"YYYY-MM-DD","drop":<(price/high-1)*100, negative>,"period":"e.g. in 14 months","cause":"one sentence: what fell and why","question":"the hook question, max 9 words"},
@@ -2379,7 +2410,7 @@ SCHEMA (numbers are JSON numbers; money in the stock's currency; balance-sheet a
  "repair":{"implied":"1–2 sentences: what today's price already assumes (growth, margins, multiple)","cases":[{"name":"Good","prob":<%>,"value":<value per share today>,"assumption":"one sentence"},{"name":"Normal",…},{"name":"Bad",…}] (probabilities sum to 100)},
  "verdict":{"call":"Repair"|"Watch"|"Condemned","score":<0–5>,"parts":{"foundation":<0–1>,"walls":<0–1>,"cracks":<0–1>,"price":<0–1>,"management":<0–1>},"why":"one sentence","changeMind":"the ONE measurable fact that would change the verdict"},
  "notes":{"collapse","foundation","walls","cracks","repair","verdict","next"} = the spoken script for each slide, 2–4 short first-person sentences in plain English; "collapse" must say plainly whether I own it; "next" must end with: "The full inspection sheet is free in my newsletter. I'll check this verdict in 90 days.",
- "check":null,"history":[…earlier calls…],"sources":[{"title","url"}]}
+ "check":null,"history":[…earlier calls…],"sources":[{"title","url"}]} – never set "scoreHidden" or "verdictBlur" yourself (the owner controls them in the app).
 SCORING: each part is 0, 0.5 or 1 – foundation (survives 3 years without new money), walls (revenue and free cash flow durable over 5 years), cracks (1 = both risks manageable, 0 = either could sink it), price (1 = today's price already assumes roughly the bad case), management (honest, aligned, sensible capital allocation). score = the sum (0–5). Call: "Repair" = score ≥ 3.5 and foundation ≥ 0.5 (broken price, sound structure); "Watch" = score 2–3 (sound but too early, too expensive or unclear); "Condemned" = score ≤ 1.5 or foundation 0 (the damage is structural). Be honest and consistent: the public scorecard is checked against the S&P 500 after 90 days.
 PUBLIC CONTENT: no personal names, € amounts or account details; information and a decision framework only, not investment advice. Verify every figure against its source before writing. Then send Norbert a 2-line summary: verdict, score /5, the one fact that would change it, and the link ${APP_URL}#inspect.`;
 }
@@ -2407,6 +2438,95 @@ async function requestInsCheck(t, btn){
   if (btn) btn.disabled = true;
   try { await mcp.callTool(CCR, 'fire_trigger', { trigger_id: TRIGGER_ID, text }, { cache:false }); toast(`90-day check of ${t} requested`); }
   catch(e) { if (btn) btn.disabled = false; toast('Could not start the check (' + ((e && e.code) || 'error') + ').'); }
+}
+/* ---- public visibility: remove from scorecard / blur verdict ---- */
+async function insToggle(id, h, key, btn){
+  const cur = S.inspections[id]; if (!cur) return;
+  const doc = JSON.parse(JSON.stringify(cur)), hi = h === '' || h == null ? null : +h;
+  const tgt = hi === null ? doc : (doc.history || [])[hi]; if (!tgt) return;
+  if (tgt[key]) delete tgt[key]; else tgt[key] = true;
+  if (btn) btn.disabled = true;
+  try { await Store.put(id, doc); toast(key === 'verdictBlur' ? (tgt[key] ? `${doc.t}: verdict blurred for the public` : `${doc.t}: verdict visible`) : (tgt[key] ? `${doc.t}: removed from the public scorecard` : `${doc.t}: back on the public scorecard`)); }
+  catch(e) { if (btn) btn.disabled = false; }
+}
+
+/* ---- export / import inspections (JSON) ---- */
+const INS_FILE_KIND = 'wealth-dome-inspections';
+function insCloseModal(){ $('#modalRoot').innerHTML = ''; if (pendingRender) { pendingRender = false; } render(); }
+function insExportDialog(){
+  const list = insList();
+  $('#modalRoot').innerHTML = `<div class="overlay" id="ov"><div class="modal" id="exModal" style="max-width:620px">
+    <div class="row"><h2 style="margin:0">Export inspections</h2><span class="spacer"></span><button class="btn ghost" id="ioX">Close</button></div>
+    <p class="small muted">Pick the inspections to save. The file keeps everything: the deck data, speaker notes, earlier calls, the 90-day checks and the blur/scorecard settings.</p>
+    <label class="small"><input type="checkbox" id="ioAll" checked> Select all (${list.length})</label>
+    <div class="iolist">${list.map(a => `<label><input type="checkbox" data-io="${esc(a.id)}" checked><b>${esc(a.t)}</b><span>${esc(a.name||'')}</span><span class="st muted">${esc(insCallLabel((a.verdict||{}).call))} · ${esc(dFull(a.asOf||''))}</span></label>`).join('')}</div>
+    <div class="row"><span class="small muted" id="ioN"></span><span class="spacer"></span><button class="btn" id="ioGo">Download JSON</button></div></div></div>`;
+  const boxes = () => $$('[data-io]'), count = () => { const n = boxes().filter(b => b.checked).length; $('#ioN').textContent = `${n} selected`; $('#ioGo').disabled = !n; $('#ioAll').checked = n === boxes().length; };
+  boxes().forEach(b => b.onchange = count); $('#ioAll').onchange = e => { boxes().forEach(b => b.checked = e.target.checked); count(); }; count();
+  $('#ioX').onclick = insCloseModal; $('#ov').onclick = e => { if (e.target.id === 'ov') insCloseModal(); };
+  $('#ioGo').onclick = async () => {
+    const ids = boxes().filter(b => b.checked).map(b => b.dataset.io);
+    const items = ids.map(id => ({ id, data: S.inspections[id] })).filter(x => x.data);
+    const file = { kind: INS_FILE_KIND, version: 1, exportedAt: new Date().toISOString(), count: items.length, items };
+    const txt = JSON.stringify(file, null, 2), name = items.length === 1 ? `inspection-${items[0].data.t}-${items[0].data.asOf || todayS()}.json` : `inspections-${items.length}-${todayS()}.json`;
+    if (await saveFile(name, new Blob([txt], {type:'application/json'}), txt)) { toast(`${items.length} inspection${items.length===1?'':'s'} exported`); insCloseModal(); }
+  };
+}
+function insParseImport(txt){
+  let j; try { j = JSON.parse(txt); } catch(e) { throw new Error('This file is not valid JSON.'); }
+  let items = Array.isArray(j) ? j : j && Array.isArray(j.items) ? j.items : j && j.t ? [{ data: j }] : null;
+  if (!items) throw new Error('No inspections found in this file.');
+  const out = [];
+  for (const it of items) {
+    const d = it && (it.data || it); if (!d || typeof d !== 'object' || !d.t) continue;
+    const t = String(d.t).toUpperCase().replace(/[^A-Z0-9.\-]/g,''); if (!/^[A-Z][A-Z0-9.\-]{0,9}$/.test(t)) continue;
+    if (!d.verdict && !d.collapse) continue;   // not an inspection
+    out.push({ id: 'in_' + t, data: { ...d, t } });
+  }
+  if (!out.length) throw new Error('No valid inspections found in this file.');
+  return out;
+}
+function insImportDialog(){
+  $('#modalRoot').innerHTML = `<div class="overlay" id="ov"><div class="modal" id="exModal" style="max-width:660px">
+    <div class="row"><h2 style="margin:0">Import inspections</h2><span class="spacer"></span><button class="btn ghost" id="ioX">Close</button></div>
+    <p class="small muted">Load a file exported from this section (one, several or all inspections).</p>
+    <input type="file" id="ioF" accept=".json,application/json">
+    <div id="ioBody"></div></div></div>`;
+  $('#ioX').onclick = insCloseModal; $('#ov').onclick = e => { if (e.target.id === 'ov') insCloseModal(); };
+  $('#ioF').onchange = async e => {
+    const f = e.target.files && e.target.files[0]; if (!f) return;
+    let items; try { items = insParseImport(await f.text()); } catch(err) { $('#ioBody').innerHTML = `<p class="neg small" style="margin-top:10px">${esc(err.message)}</p>`; return; }
+    const st = x => { const cur = S.inspections[x.id]; if (!cur) return ['new', 'New']; const a = x.data.asOf || '', b = cur.asOf || ''; return a > b ? ['newer', `Exists – file is newer (${dShort(a)} vs ${dShort(b)})`] : a < b ? ['older', `Exists – file is older (${dShort(a)} vs ${dShort(b)})`] : ['same', 'Exists – same date']; };
+    $('#ioBody').innerHTML = `<div class="iolist">${items.map((x,i) => { const [k, lbl] = st(x); return `<label><input type="checkbox" data-ii="${i}" ${k === 'new' || k === 'newer' ? 'checked' : ''}><b>${esc(x.data.t)}</b><span>${esc(x.data.name||'')}</span><span class="st ${k === 'new' ? 'pos' : k === 'older' ? 'neg' : 'muted'}">${esc(lbl)}</span></label>`; }).join('')}</div>
+      <div class="small" style="margin-bottom:10px"><b>If an inspection already exists:</b><br>
+        <label><input type="radio" name="ioMode" value="merge" checked> Replace it, but keep every call from both versions in the scorecard (recommended)</label><br>
+        <label><input type="radio" name="ioMode" value="replace"> Replace it completely with the file's version</label></div>
+      <div class="row"><span class="small muted" id="ioN"></span><span class="spacer"></span><button class="btn" id="ioGo">Import</button></div>`;
+    const boxes = () => $$('[data-ii]'), count = () => { const n = boxes().filter(b => b.checked).length; $('#ioN').textContent = `${n} of ${items.length} selected`; $('#ioGo').disabled = !n; };
+    boxes().forEach(b => b.onchange = count); count();
+    $('#ioGo').onclick = async () => {
+      const mode = ($$('[name="ioMode"]').find(r => r.checked) || {}).value || 'merge', pick = boxes().filter(b => b.checked).map(b => items[+b.dataset.ii]);
+      $('#ioGo').disabled = true; let ok = 0, fail = 0;
+      for (const x of pick) {
+        let doc = x.data; const cur = S.inspections[x.id];
+        if (cur && mode === 'merge') doc = insMergeCalls(cur, doc);
+        try { await Store.put(x.id, doc); ok++; } catch(e) { fail++; }
+        $('#ioN').textContent = `Importing… ${ok + fail} / ${pick.length}`;
+        if (pick.length > 1) await new Promise(r => setTimeout(r, 350));
+      }
+      toast(`${ok} inspection${ok===1?'':'s'} imported${fail ? `, ${fail} failed` : ''}`);
+      if (pick.length) insSel = pick[0].id;
+      insCloseModal();
+    };
+  };
+}
+// keep every call from both versions: the newer version becomes the current call, all other calls go to history (one per date)
+function insMergeCalls(cur, inc){
+  const callOf = d => ({ asOf:d.asOf, price:d.price, spx:d.spx, call:(d.verdict||{}).call, score:(d.verdict||{}).score, check:d.check || null, ...(d.scoreHidden ? {scoreHidden:true} : {}), ...(d.verdictBlur ? {verdictBlur:true} : {}) });
+  const newer = (inc.asOf || '') >= (cur.asOf || '') ? inc : cur, older = newer === inc ? cur : inc;
+  const byDate = {};
+  for (const h of [...(older.history||[]), ...(newer.history||[]), callOf(older)]) if (h && h.asOf && h.asOf !== newer.asOf) byDate[h.asOf] = { ...(byDate[h.asOf]||{}), ...h };
+  return { ...newer, history: Object.values(byDate).sort((a,b) => a.asOf.localeCompare(b.asOf)) };
 }
 let insDelArm = null;
 async function deleteInspection(id){
