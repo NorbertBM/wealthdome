@@ -1,0 +1,12 @@
+.DS_Store
+node_modules/
+*.log
+# database exports / personal data
+data/
+exports/
+*.export.json
+tracker*.json
+portfolio*.json
+*.csv
+*.xlsx
+.env
